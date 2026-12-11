@@ -9,12 +9,13 @@
 <meta property="og:description" content="Practise your talk in English. Your files stay in your browser.">
 <meta property="og:image" content="https://yonghongzhang-io.github.io/talk-practice/assets/social.png">
 <meta name="twitter:card" content="summary_large_image">
+<link rel="preload" href="assets/figtree.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="stylesheet" href="style.css">
 </head><body>
-<header><div class="top"><div class="tabs" id="tabs"></div><div class="talks"><select id="talk" aria-label="Talk"></select><select id="voice" aria-label="Voice"><option value="browser">Browser voice</option><option value="us">Natural US voice</option><option value="uk">Natural UK voice</option></select></div></div></header>
-<div style="max-width:1240px;margin:0 auto;padding:0 24px"><span id="job" role="status"></span></div>
+<header><div class="top"><span class="brand"><img src="assets/logo.svg" alt="" width="36" height="36"><b>Talk Practice</b></span><nav class="tabs" id="tabs" aria-label="Parts of the practice"></nav><div class="talks"><select id="talk" aria-label="Talk"></select><select id="voice" aria-label="Voice"><option value="browser">Browser voice</option><option value="us">Natural US voice</option><option value="uk">Natural UK voice</option></select></div></div></header>
+<div class="wrap"><span id="job" role="status"></span></div>
 <main id="main"><p>Loading. If nothing appears, please update your browser.</p></main>
-<footer>Your slides, scripts and recordings stay in your browser; nothing is uploaded. <a href="https://github.com/yonghongzhang-io/talk-practice">Source code</a></footer>
+<footer><div class="wrap">Your slides, scripts and recordings stay in your browser; nothing is uploaded. <a href="https://github.com/yonghongzhang-io/talk-practice">Source code</a></div></footer>
 <script src="vendor/jszip.min.js"></script>
 <script type="module" src="app.js"></script>
 </body></html>
