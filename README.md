@@ -1,6 +1,8 @@
-# Talk Practice
+<p align="center"><a href="https://yonghongzhang-io.github.io/talk-practice/"><img src="assets/banner.svg" alt="Talk Practice: practise your talk in English. Your files stay in your browser." width="100%"></a></p>
 
-Practise a talk in English, in your browser: **https://yonghongzhang-io.github.io/talk-practice/**
+<h1 align="center">Talk Practice</h1>
+
+<p align="center"><b><a href="https://yonghongzhang-io.github.io/talk-practice/">Open Talk Practice</a></b><br>Free. No account, no installation, no API key.</p>
 
 Drop your slides (PowerPoint or PDF) and, if it is not in the speaker notes, your script (Word or text). You get:
 
@@ -11,7 +13,7 @@ Drop your slides (PowerPoint or PDF) and, if it is not in the speaker notes, you
 - **Full run**: timed and recorded, slide by slide.
 - **Plan**: what to practise each day until the talk.
 
-The script must be in English. Works best in Chrome on a computer.
+The script must be in English. It works on a computer or a phone; Chrome on a computer has the most features.
 
 ## Your files stay with you
 

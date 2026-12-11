@@ -12,10 +12,12 @@ const pic=s=>s.img?'<img class="slideimg" alt="Slide '+s.n+'" src="'+esc(s.img)+
 
 /* ---- storage */
 const db=(()=>{let p=null;const open=()=>p||(p=new Promise((res,rej)=>{const r=indexedDB.open("talk-practice",1);r.onupgradeneeded=()=>["talks","pictures","voice"].forEach(s=>r.result.createObjectStore(s));r.onsuccess=()=>res(r.result);r.onerror=()=>rej(r.error)}));
-  const run=async(store,mode,f)=>{const d=await open();return new Promise((res,rej)=>{const tx=d.transaction(store,mode),q=f(tx.objectStore(store));tx.oncomplete=()=>res(q&&q.result);tx.onerror=tx.onabort=()=>rej(tx.error)})};
+  const run=async(store,mode,f)=>{const d=await open();return new Promise((res,rej)=>{const tx=d.transaction(store,mode),q=f(tx.objectStore(store));tx.oncomplete=()=>res(q&&q.result);tx.onerror=tx.onabort=()=>rej(tx.error||new Error("This browser could not store the talk. Is private browsing on, or is the storage full?"))})};
   return{get:(s,k)=>run(s,"readonly",o=>o.get(k)),put:(s,k,v)=>run(s,"readwrite",o=>o.put(v,k)),all:s=>run(s,"readonly",o=>o.getAll()),del:(s,k)=>run(s,"readwrite",o=>o.delete(k))}})();
+const pack=async b=>({type:b.type,data:await b.arrayBuffer()}),unpack=v=>!v?null:v instanceof Blob?v:new Blob([v.data],{type:v.type});
 const urls={};
-async function show(t){t.all=t.slides;for(const s of t.all){const k=t.id+"/"+s.n;if(!(k in urls)){const b=await db.get("pictures",k);urls[k]=b?URL.createObjectURL(b):""}s.img=urls[k]}t.slides=t.all.filter(s=>!s.skip);D.talks[t.id]=t;return t}
+const phone=matchMedia("(pointer:coarse)").matches&&Math.min(screen.width,screen.height)<820;
+async function show(t){t.all=t.slides;for(const s of t.all){const k=t.id+"/"+s.n;if(!(k in urls)){const b=unpack(await db.get("pictures",k));urls[k]=b?URL.createObjectURL(b):""}s.img=urls[k]}t.slides=t.all.filter(s=>!s.skip);D.talks[t.id]=t;return t}
 const bare=t=>{const c=JSON.parse(JSON.stringify(Object.assign({},t,{slides:t.all||t.slides})));delete c.all;c.slides.forEach(s=>delete s.img);return c};
 async function store(t){const c=bare(t);await db.put("talks",c.id,c);return show(c)}
 async function load(){D.talks={};for(const t of await db.all("talks"))await show(t)}
@@ -29,7 +31,7 @@ const ACT={
   async word(t,d){const w=line(d.word,60);if(d.remove){t.words.forEach(g=>{g.items=g.items.filter(i=>i.w!==w)});return}
     let g=t.words.find(x=>x.group==="My words");if(!g){g={group:"My words",tip:"Words you added yourself.",items:[]};t.words.push(g)}if(w&&!t.words.some(x=>x.items.some(i=>i.w===w)))g.items.push(await makeItem(w,t.slides.flatMap(s=>sents(s.en)),phonemes))},
   settings(t,d){t.name=line(d.name,60)||t.name;t.limit=d.limit;if(d.date!==t.date){t.date=d.date;t.plan=planFor(d.date,live(t).length)}}};
-async function change(path,d){try{const t=bare(T());await ACT[path](t,d);await store(t);S.edit=null;render()}catch(e){alert("That did not work: "+e.message)}}
+async function change(path,d){try{const t=bare(T());await ACT[path](t,d);await store(t);S.edit=null;render()}catch(e){alert("That did not work: "+(e&&e.message||"please try again."))}}
 let importing=false;
 
 /* ---- the marked script: stressed words, short and long pauses, clicks */
@@ -51,10 +53,11 @@ function call(msg){if(!worker){worker=new Worker(new URL("./voice.js",import.met
 const phonemes=list=>call({kind:"phonemes",list});
 const nkey=x=>x.replace(/\s+/g," ").trim(),VOICE={us:"af_heart",uk:"bf_emma"},SPEED={s:.95,slow:.8,w:.9},making={};
 /* one sentence in the natural voice: kept once it is made */
-function clip(x,kind){const k=[vo,kind,nkey(x)].join("|");if(!making[k])making[k]=(async()=>{const had=await db.get("voice",k);if(had)return had;
-    const b=await call({kind:"speak",text:spellOut(nkey(x)),voice:VOICE[vo],speed:SPEED[kind]});tell("");db.put("voice",k,b).catch(()=>{});return b})().finally(()=>setTimeout(()=>delete making[k],0));return making[k]}
+function clip(x,kind){const k=[vo,kind,nkey(x)].join("|");if(!making[k])making[k]=(async()=>{const had=unpack(await db.get("voice",k));if(had)return had;
+    const b=await call({kind:"speak",text:spellOut(nkey(x)),voice:VOICE[vo],speed:SPEED[kind]});tell("");pack(b).then(x=>db.put("voice",k,x)).catch(()=>{});return b})().finally(()=>setTimeout(()=>delete making[k],0));return making[k]}
 function hush(){playNo++;player.pause();try{speechSynthesis.cancel()}catch(e){}document.querySelectorAll(".sent.now").forEach(x=>x.classList.remove("now"));const n=$("#shadow");if(n)n.textContent=""}
 function playBlob(b){return new Promise(r=>{const u=URL.createObjectURL(b),end=ok=>{URL.revokeObjectURL(u);r(ok)};player.onended=()=>end(true);player.onerror=()=>end(false);player.src=u;player.play().catch(()=>end(false))})}
+let awake=false;function wake(){if(awake)return;awake=true;const b=new ArrayBuffer(844),v=new DataView(b);[..."RIFF"].forEach((c,i)=>v.setUint8(i,c.charCodeAt(0)));v.setUint32(4,836,true);[..."WAVEfmt "].forEach((c,i)=>v.setUint8(8+i,c.charCodeAt(0)));v.setUint32(16,16,true);v.setUint16(20,1,true);v.setUint16(22,1,true);v.setUint32(24,8000,true);v.setUint32(28,16000,true);v.setUint16(32,2,true);v.setUint16(34,16,true);[..."data"].forEach((c,i)=>v.setUint8(36+i,c.charCodeAt(0)));v.setUint32(40,800,true);player.src=URL.createObjectURL(new Blob([b],{type:"audio/wav"}));player.play().catch(()=>{awake=false})}
 let mute=false;
 function robot(x,kind){return new Promise(r=>{const all=window.speechSynthesis?speechSynthesis.getVoices().filter(v=>v.localService&&/^en/i.test(v.lang)):[],v=["Ava","Zoe","Evan","Samantha","Daniel","Microsoft"].map(n=>all.find(v=>v.name.startsWith(n)&&/US|GB/.test(v.lang))).find(Boolean)||all[0];
   if(!v){if(!mute){mute=true;alert("This browser has no English voice of its own. Choose a natural voice at the top right.")}return r()}
@@ -62,9 +65,9 @@ function robot(x,kind){return new Promise(r=>{const all=window.speechSynthesis?s
 /* with the natural voice on, the sentences of a slide are made ready one by one */
 let ready=0;function prepare(list){const me=++ready;if(vo!=="browser"&&mem.get("voiceok",false))(async()=>{for(const x of list){if(me!==ready||vo==="browser")return;try{await clip(x,"s")}catch(e){return}}})()}
 async function chooseVoice(v){if(v!=="browser"&&!mem.get("voiceok",false)){let mb=90;try{mb=await call({kind:"size"})}catch(e){}
-    if(!confirm("The natural voice is downloaded once, about "+mb+" MB, and then works on this computer. Your text is not sent anywhere. Download it?")){render();return}mem.set("voiceok",true)}
+    if(!confirm("The natural voice is downloaded once, about "+mb+" MB, and then works on this device. Your text is not sent anywhere."+(phone?" On a phone it is slow.":"")+" Download it?")){render();return}mem.set("voiceok",true)}
   vo=v;mem.set("voice",vo);hush();render()}
-async function playList(list,kind,opt){opt=opt||{};hush();const me=playNo,natural=vo!=="browser";
+async function playList(list,kind,opt){opt=opt||{};hush();const me=playNo,natural=vo!=="browser";if(natural)wake();
   for(let i=0;i<list.length;i++){if(me!==playNo)return;const n=(opt.from||0)+i;document.querySelectorAll(".sent.now").forEach(x=>x.classList.remove("now"));
     if(opt.mark){const el=document.querySelector('.sent[data-sent="'+n+'"]');if(el){el.classList.add("now");el.scrollIntoView({block:"nearest",behavior:"smooth"})}}
     const note=$("#shadow");if(opt.shadow&&note)note.textContent="Listen…";const t0=Date.now();
@@ -80,7 +83,7 @@ const real=w=>{const f=formsOf(w).split(",")[0].trim();return /^[A-Za-z’'-]+$/
 
 /* ---- speech check: Chrome's on-device recognition only. If Chrome cannot do it on this computer, it stays off. */
 const SR=window.SpeechRecognition||window.webkitSpeechRecognition;const SROPT={langs:["en-US"],processLocally:true};let srState="unknown";
-async function srCheck(){try{if(!SR||!("processLocally" in SR.prototype)||typeof SR.available!=="function"){srState="none";return}
+async function srCheck(){try{if(phone||!SR||!("processLocally" in SR.prototype)||typeof SR.available!=="function"){srState="none";return}
   const a=await SR.available(SROPT);srState=a==="available"?"ready":(a==="downloadable"||a==="downloading")?"download":"none"}catch(e){srState="none"}}
 async function srInstall(btn){btn.disabled=true;btn.textContent="Downloading…";try{await SR.install(SROPT)}catch(e){}await srCheck();render()}
 
@@ -88,7 +91,7 @@ async function srInstall(btn){btn.disabled=true;btn.textContent="Downloading…"
 const R={on:false,mr:null,chunks:[],t0:0,sr:null,text:"",tick:null,stream:null};
 async function recStart(onTick){
   if(R.on)return true;if(R.busy)return false;R.busy=true;
-  let stream;try{stream=await navigator.mediaDevices.getUserMedia({audio:true})}catch(e){alert("No microphone access. Click the icon to the left of the address and allow the microphone.");return false}finally{R.busy=false}
+  let stream;try{stream=await navigator.mediaDevices.getUserMedia({audio:true})}catch(e){alert("The microphone is not available. Please allow it for this page in your browser, and try again.");return false}finally{R.busy=false}
   R.stream=stream;R.chunks=[];R.text="";R.mr=new MediaRecorder(stream);R.mr.ondataavailable=e=>{if(e.data.size)R.chunks.push(e.data)};R.mr.start();
   R.on=true;R.t0=Date.now();R.tick=setInterval(()=>onTick&&onTick((Date.now()-R.t0)/1000),250);
   if(srState==="ready"){try{const r=new SR();r.processLocally=true;r.lang="en-US";r.continuous=true;r.interimResults=false;
@@ -99,8 +102,8 @@ async function recStart(onTick){
 }
 function recStop(){return new Promise(res=>{if(!R.on)return res(null);R.on=false;clearInterval(R.tick);const sec=(Date.now()-R.t0)/1000;
   if(R.sr)try{R.sr.stop()}catch(e){}
-  R.mr.onstop=()=>{R.stream.getTracks().forEach(t=>t.stop());const b=new Blob(R.chunks,{type:R.mr.mimeType});
-    setTimeout(()=>res({url:URL.createObjectURL(b),sec,text:R.text.trim()}),R.sr?900:0)};R.mr.stop()})}
+  R.mr.onstop=()=>{R.stream.getTracks().forEach(t=>t.stop());const b=new Blob(R.chunks,{type:R.mr.mimeType}),ext=/mp4|aac/.test(b.type)?".m4a":/ogg/.test(b.type)?".ogg":".webm";
+    setTimeout(()=>res({url:URL.createObjectURL(b),sec,ext,text:R.text.trim()}),R.sr?900:0)};R.mr.stop()})}
 
 /* ---- compare what was heard with the script */
 const NUMW=new Set("zero one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen sixteen seventeen eighteen nineteen twenty thirty forty fifty sixty seventy eighty ninety hundred minus point percent log first second third fourth fifth sixth seventh eighth sixteenth dollars".split(" "));
@@ -121,7 +124,7 @@ function feedback(script,rec,heard){const w=plain(script).split(/\s+/).length;le
   return h}
 
 /* ---- a recording box used on several pages */
-function recBox(id,script){const s=srState==="ready"?"Chrome recognises your speech on this computer while you record. Nothing is sent out.":srState==="download"?'To let the computer check your pronunciation: <button data-srinstall>Download English speech pack (runs on this computer)</button>':"This browser cannot check speech on your computer (Chrome can). Instead, click in the box below and say it again with your computer's dictation, set to English.";
+function recBox(id,script){const s=srState==="ready"?"Chrome recognises your speech on this computer while you record. Nothing is sent out.":srState==="download"?'To let the computer check your pronunciation: <button data-srinstall>Download English speech pack (runs on this computer)</button>':"To check it, tap the box below and say it again with the dictation of your keyboard or computer, set to English. (Chrome on a computer can do this while you record.)";
   return '<div class="recbox" id="'+id+'"><div class="row"><button class="go" data-rec="'+id+'">● Record</button><span class="num soft" data-time></span></div><div data-out></div>'+
    (script?'<details style="margin-top:10px"><summary class="soft" style="cursor:pointer">Check my pronunciation</summary><p class="soft">'+s+'</p><textarea placeholder="What the computer heard appears here. You can also use dictation." data-heard></textarea><div class="row" style="margin-top:8px"><button data-check="'+id+'">Compare with the script</button></div><div data-fb></div></details>':"")+"</div>"}
 const recScripts={};
@@ -129,7 +132,7 @@ async function toggleRec(id,btn){const box=document.getElementById(id);const tim
   if(R.busy)return;if(!R.on){hush();time.textContent="Waiting for the microphone…";const ok=await recStart(s=>{time.textContent=mmss(s)});if(!ok)time.textContent="";if(ok){btn.classList.add("rec");btn.textContent="■ Stop"}return}
   const r=await recStop();btn.classList.remove("rec");btn.textContent="● Record again";if(!r)return;
   if(!document.body.contains(box))return;
-  out.innerHTML='<p><audio controls src="'+r.url+'"></audio> <a href="'+r.url+'" download="'+id+"_"+iso+'.webm">Save recording</a></p>'+(recScripts[id]?feedback(recScripts[id],r,r.text):"");
+  out.innerHTML='<p><audio controls src="'+r.url+'"></audio> <a href="'+r.url+'" download="'+id+"_"+iso+r.ext+'">Save recording</a></p>'+(recScripts[id]?feedback(recScripts[id],r,r.text):"");
   const ta=box.querySelector("[data-heard]");if(ta&&r.text){ta.value=r.text}}
 
 /* ---- pages */
@@ -149,7 +152,7 @@ function say(){const groups=T().words.filter(g=>g.items.length),i=Math.min(S.gro
 const stars=en=>en.replace(/[{}]/g,"*");
 function slide(){const sl=T().slides;if(!sl.length){main.innerHTML='<div class="card">This talk has no slides. Choose its slides under Talks.</div>';return}
   S.slide=Math.min(S.slide,sl.length-1);const s=sl[S.slide],lv=S.level,next=sl[S.slide+1],id="slide_"+S.talk+"_"+s.n,has=plain(s.en);recScripts[id]=has?s.en:null;
-  const body=lv===0?(has?marked(s.en)+'<p class="soft" style="margin:0">Click a sentence to hear it.</p>':'<p class="soft">No script yet. Click Edit to write it.</p>'):lv===1?'<p class="keys">'+esc(s.keys||"No keywords yet. Click Edit to write them.")+'</p>':'<p class="soft">Picture only. Use your own words. If you get stuck, say the one sentence of this slide.</p>';
+  const body=lv===0?(has?marked(s.en)+'<p class="soft" style="margin:0">'+(phone?"Tap":"Click")+' a sentence to hear it.</p>':'<p class="soft">No script yet. Click Edit to write it.</p>'):lv===1?'<p class="keys">'+esc(s.keys||"No keywords yet. Click Edit to write them.")+'</p>':'<p class="soft">Picture only. Use your own words. If you get stuck, say the one sentence of this slide.</p>';
   const edit='<label class="f">This slide in one sentence<input class="wide" id="e_msg" value="'+esc(s.msg)+'"></label><label class="f">Script. Put *stars* around a word to stress it, and [click] where you press the key.<textarea id="e_script" style="min-height:260px">'+esc(stars(s.en))+'</textarea></label><label class="f">Keywords<input class="wide" id="e_keys" value="'+esc(s.keys)+'"></label><div class="row"><button class="go" data-saveslide>Save</button><button data-canceledit>Cancel</button><button data-skip="'+s.n+'">Move to backup slides</button></div>';
   const first=next?(plain(next.en).split(SPLIT)[0]||next.title):"";
   main.innerHTML='<div class="row" style="margin-bottom:12px"><button data-slide="-1"'+(S.slide?"":" disabled")+'>← Back</button><button data-slide="1"'+(next?"":" disabled")+'>Next →</button><span class="soft">Slide '+s.n+' · '+esc(s.title)+' · target '+mmss(s.sec)+(s.clicks?' · '+s.clicks+(s.clicks>1?' clicks':' click'):"")+'</span></div>'+
@@ -185,7 +188,7 @@ function review(){const s=N.stage,f=N.form,v=(k,x)=>k in f?f[k]:x,old=s.old;
 function talks(){const any=order().length;
   main.innerHTML=(any?'<h1>Talks</h1>':'<h1 class="hero">Practise your talk in English</h1><p class="lede">Add your slides and script. You get a script with stress and pauses marked, the words that are hard to say, a voice to repeat after, likely questions, and timed, recorded full runs.</p>')+
   (importing?'<div class="drop"><h3>Building your practice…</h3><p class="soft" style="margin:0" id="step">This takes a moment.</p></div>':N.busy?'<div class="drop"><h3>Looking through your files…</h3></div>':N.stage?review():
-   '<div class="drop"><h3>Drop your slides and script here</h3><p class="soft">PowerPoint or PDF, with a Word or text file if the script is not in the speaker notes.</p><button class="go" data-pick>Choose files</button> '+(any?"":'<button data-example>Try an example</button>')+'<p class="soft" style="margin:16px 0 0">Your files stay in this browser. Nothing is uploaded.</p></div>')+
+   '<div class="drop"><h3>'+(phone?"Add your slides and script":"Drop your slides and script here")+'</h3><p class="soft">PowerPoint or PDF, with a Word or text file if the script is not in the speaker notes.</p><button class="go" data-pick>Choose files</button> '+(any?"":'<button data-example>Try an example</button>')+'<p class="soft" style="margin:16px 0 0">Your files stay in this browser. Nothing is uploaded.</p></div>')+
   (any?'<h2>Your talks</h2><div class="card">'+order().map(t=>N.edit===t.id?'<div class="item" data-card="'+t.id+'"><div>'+fields(t.name,t.date,t.limit,"data-f")+'<div class="row"><button class="go" data-savetalk="'+t.id+'">Save</button><button data-edittalk="">Cancel</button><button data-remove="'+t.id+'">Delete</button></div>'+
    (t.all.length>t.slides.length?'<details style="margin-top:12px"><summary class="soft" style="cursor:pointer">Backup slides</summary>'+t.all.filter(s=>s.skip).map(s=>'<div class="task"><span>'+s.n+' · '+esc(s.title)+'</span><button data-unskip="'+s.n+'" data-talk="'+t.id+'">Use in the talk</button></div>').join("")+'</details>':"")+'</div></div>':
    '<div class="item"><div><b>'+esc(t.name)+'</b><div class="soft">'+day(t.date)+' · '+pl(t.slides.length,"slide")+(t.limit?' · '+t.limit+' min':"")+'</div></div><button class="go" data-go="slide" data-talk="'+t.id+'">Practise</button><button data-edittalk="'+t.id+'">Edit</button></div>').join("")+'</div>':"")+'<input id="pick" type="file" multiple accept="'+ACCEPT.join(",")+'" hidden>'}
@@ -195,9 +198,9 @@ function takeFiles(list){const files=[...list];if(!files.length||N.busy||importi
 async function startBuild(update){const g=k=>document.querySelector('[data-n="'+k+'"]').value,opt={name:g("name").trim()||N.stage.name,date:g("date"),limit:+g("limit")||0,update:update?bare(D.talks[update]):null,taken:Object.keys(D.talks)},found=N.stage;
   importing=true;N.form={};N.stage=null;N.files=[];render();const say=x=>{const e=$("#step");if(e)e.textContent=x};
   try{const r=await build(found,opt,list=>Promise.race([phonemes(list),wait(45000).then(()=>{throw new Error("slow")})]),say);
-    for(const[n,b]of Object.entries(r.pictures)){const k=r.talk.id+"/"+n;await db.put("pictures",k,b);if(urls[k])URL.revokeObjectURL(urls[k]);delete urls[k]}
+    for(const[n,b]of Object.entries(r.pictures)){const k=r.talk.id+"/"+n;await db.put("pictures",k,await pack(b));if(urls[k])URL.revokeObjectURL(urls[k]);delete urls[k]}
     await store(r.talk);importing=false;S.talk=r.talk.id;S.slide=0;S.level=0;S.group=0;S.tab="slide";render();scrollTo(0,0);if(r.warn)alert(r.warn)}
-  catch(e){importing=false;render();alert("That did not work: "+e.message)}}
+  catch(e){importing=false;render();alert("That did not work: "+(e&&e.message||"please try again."))}}
 async function example(){importing=true;render();const slides=EXAMPLE.slides.map(([title,x],i)=>{const en=autoStress(x);return{n:i+1,title,msg:title,keys:keywords(en),en,clicks:(x.match(/\[click\]/g)||[]).length,sec:seconds(en),skip:false,body:[]}});
   let words=GROUPS.map(([group,tip])=>({group,tip,items:[]}));try{words=await chooseWords(slides,list=>Promise.race([phonemes(list),wait(30000).then(()=>{throw new Error("slow")})]))}catch(e){}
   await store({id:"example",name:EXAMPLE.name,date:"",limit:3,created:iso,sources:[],slides,words,numbers:[],qa:EXAMPLE.qa.map(q=>[q[0],q[1],""]),control:CONTROL.map(([l,q],i)=>[l,q,EXAMPLE.control[i]||""]),plan:[]});
@@ -205,7 +208,7 @@ async function example(){importing=true;render();const slides=EXAMPLE.slides.map
 async function removeTalk(id){if(!confirm("Delete this talk from this browser? This cannot be undone."))return;for(const s of D.talks[id].all){await db.del("pictures",id+"/"+s.n);delete urls[id+"/"+s.n]}await db.del("talks",id);N.edit=null;await load();if(!T())S.talk=(order()[0]||{}).id;render()}
 
 function run(){const t=T(),target=t.slides.reduce((a,s)=>a+s.sec,0);const hist=mem.get("hist_"+S.talk,[]);const h=hist[hist.length-1];
-  main.innerHTML='<h1>Full run</h1><p class="soft">Full screen, timed and recorded. Space or → next, ← back, H for help (once: keywords, twice: script), Esc to finish. If you make a mistake, keep going.</p>'+
+  main.innerHTML='<h1>Full run</h1><p class="soft">'+(phone?"Timed and recorded. Swipe, or use the arrows. Help shows the keywords, then the script. If you make a mistake, keep going.":"Full screen, timed and recorded. Space or → next, ← back, H for help (once: keywords, twice: script), Esc to finish. If you make a mistake, keep going.")+'</p>'+
   '<div class="card row"><div><div class="big num">'+mmss(target)+'</div><div class="soft">target time, '+t.slides.length+' slides'+(t.limit?" · limit "+t.limit+" min":"")+'</div></div><button class="go" style="margin-left:auto" data-stage>Start</button></div><div id="lastrun"></div>'+
   (h?'<h2>Last run</h2><div class="card"><table><tr><th>Slide</th><th>Target</th><th>Yours</th><th></th></tr>'+h.per.map((x,i)=>{const s=t.slides[i];if(!s)return"";const d=x-s.sec;return '<tr class="num"><td>'+s.n+' · '+esc(s.title)+'</td><td>'+mmss(s.sec)+'</td><td>'+mmss(x)+'</td><td>'+(x<1?'<span class="soft">skipped</span>':d>15?'<span class="bad">'+Math.round(d)+' s over</span>':d<-15?'<span class="bad">'+Math.round(-d)+' s under</span>':'<span class="ok">on time</span>')+'</td></tr>'}).join("")+'</table></div>':"")+
   (hist.length?'<h2>All runs</h2><div class="card"><table>'+hist.slice(-8).reverse().map(x=>'<tr class="num"><td>'+x.when+'</td><td>'+mmss(x.total)+'</td><td class="soft">help used: '+x.cues+'</td></tr>').join("")+'</table></div>':"")}
@@ -213,24 +216,27 @@ function run(){const t=T(),target=t.slides.reduce((a,s)=>a+s.sec,0);const hist=m
 let ST=null;
 async function stage(){hush();const t=T();if(!t.slides.length)return;const ok=await recStart(null);
   ST={i:0,per:t.slides.map(()=>0),t:Date.now(),t0:Date.now(),cue:0,cues:0,rec:ok,talk:S.talk};
-  const el=document.createElement("div");el.className="stage";el.innerHTML='<img alt="Slide"><div class="noimg" hidden></div><div class="cue" hidden></div><div class="bar"><span class="num" data-t></span><span class="num" data-p></span><span class="soft" style="color:#9fb0c2" data-c></span><span style="margin-left:auto" class="row"><button data-sg="-1">←</button><button data-sg="1">→</button><button data-sg="h">Help H</button><button data-sg="x">Finish Esc</button></span></div>';
-  document.body.appendChild(el);ST.el=el;document.documentElement.requestFullscreen?.().catch(()=>{});draw();ST.tick=setInterval(clock,250)}
+  const el=document.createElement("div");el.className="stage";el.innerHTML='<img alt="Slide"><div class="noimg" hidden></div><div class="cue" hidden></div><div class="bar"><span class="num" data-t></span><span class="num" data-p></span><span class="soft" style="color:#9fb0c2" data-c></span><span style="margin-left:auto" class="row"><button data-sg="-1">←</button><button data-sg="1">→</button><button data-sg="h">Help'+(phone?"":" H")+'</button><button data-sg="x">Finish'+(phone?"":" Esc")+'</button></span></div>';
+  document.body.appendChild(el);ST.el=el;stayOn();let x0=null,y0=0;el.addEventListener("touchstart",e=>{x0=e.touches.length===1&&!e.target.closest("button,.cue")?e.touches[0].clientX:null;y0=e.touches[0].clientY},{passive:true});el.addEventListener("touchend",e=>{if(x0===null||!ST)return;const dx=e.changedTouches[0].clientX-x0,dy=e.changedTouches[0].clientY-y0;x0=null;if(Math.abs(dx)>50&&Math.abs(dx)>2*Math.abs(dy))step(dx<0?1:-1)},{passive:true});document.documentElement.requestFullscreen?.().catch(()=>{});draw();ST.tick=setInterval(clock,250)}
 function clock(){const t=D.talks[ST.talk],s=t.slides[ST.i],p=ST.per[ST.i]+(Date.now()-ST.t)/1000,e=ST.el;e.querySelector("[data-t]").textContent="Total "+mmss((Date.now()-ST.t0)/1000)+(t.limit?" / "+t.limit+":00":"");
   const x=e.querySelector("[data-p]");x.textContent="Slide "+mmss(p)+" / "+mmss(s.sec);x.style.color=p>s.sec+15?"#ff9d8f":"#fff"}
 function draw(){const t=D.talks[ST.talk],s=t.slides[ST.i],e=ST.el;const im=e.querySelector("img"),no=e.querySelector(".noimg");im.hidden=!s.img;no.hidden=!!s.img;im.style.display=s.img?"":"none";no.style.display=s.img?"none":"";if(s.img)im.src=s.img;else no.textContent=s.title;e.querySelector("[data-c]").textContent=(ST.rec?"● Recording · ":"Not recording · ")+"slide "+s.n+(s.clicks?" · "+s.clicks+(s.clicks>1?" clicks":" click")+" on the real slide":"");
   const c=e.querySelector(".cue");c.hidden=!ST.cue;c.innerHTML=ST.cue===2&&plain(s.en)?marked(s.en):"<b>"+esc(s.msg)+"</b><br>"+esc(s.keys);clock()}
 function step(d){const t=D.talks[ST.talk];const j=ST.i+d;if(j<0)return;ST.per[ST.i]+=(Date.now()-ST.t)/1000;ST.t=Date.now();if(j>=t.slides.length){finish();return}ST.i=j;if(ST.cue===1)ST.cue=0;draw()}
 function cue(){ST.cue=(ST.cue+1)%3;if(ST.cue)ST.cues++;draw()}
+let lock=null;async function stayOn(){try{lock=await navigator.wakeLock.request("screen")}catch(e){lock=null}}
+document.addEventListener("visibilitychange",()=>{if(ST&&document.visibilityState==="visible")stayOn()});
 let finishing=false;
-async function finish(){if(finishing||!ST)return;finishing=true;const st=ST;st.per[st.i]+=(Date.now()-st.t)/1000;clearInterval(st.tick);const total=(Date.now()-st.t0)/1000;st.el.remove();ST=null;if(document.fullscreenElement)document.exitFullscreen().catch(()=>{});
+async function finish(){if(finishing||!ST)return;finishing=true;const st=ST;st.per[st.i]+=(Date.now()-st.t)/1000;clearInterval(st.tick);if(lock){lock.release().catch(()=>{});lock=null}const total=(Date.now()-st.t0)/1000;st.el.remove();ST=null;if(document.fullscreenElement)document.exitFullscreen().catch(()=>{});
   const r=await recStop();const k="hist_"+st.talk,h=mem.get(k,[]);const d=new Date();h.push({when:(d.getMonth()+1)+"/"+d.getDate()+" "+d.getHours()+":"+String(d.getMinutes()).padStart(2,"0"),total,per:st.per,cues:st.cues});mem.set(k,h.slice(-30));
   finishing=false;S.tab="run";S.talk=st.talk;render();
-  if(r){$("#lastrun").innerHTML='<div class="card"><p style="margin-top:0"><b>Your recording.</b> It is gone when you close the page, so save it if you want to keep it.</p><audio controls src="'+r.url+'" style="width:100%"></audio><p><a href="'+r.url+'" download="'+st.talk+"_"+iso+"_"+mmss(total).replace(":","m")+'s.webm">Save recording</a></p><p class="soft">Listen for three things only: long pauses, unclear words, and lines that sound read aloud.</p></div>'}}
+  if(r){$("#lastrun").innerHTML='<div class="card"><p style="margin-top:0"><b>Your recording.</b> It is gone when you close the page, so save it if you want to keep it.</p><audio controls src="'+r.url+'" style="width:100%"></audio><p><a href="'+r.url+'" download="'+st.talk+"_"+iso+"_"+mmss(total).replace(":","m")+"s"+r.ext+'">Save recording</a></p><p class="soft">Listen for three things only: long pauses, unclear words, and lines that sound read aloud.</p></div>'}}
 
 function render(){if(R.on&&!ST)recStop();if(!T())S.tab="talks";
-  $("#tabs").innerHTML=!T()?'<b style="font-size:18px;line-height:40px">Talk Practice</b>':TABS.map(([k,l])=>'<button data-tab="'+k+'" class="'+(k===S.tab?"on":"")+'">'+l+'</button>').join("");
+  $("#tabs").innerHTML=!T()?'<b class="brand"><img src="assets/logo.svg" alt="" width="34" height="34">Talk Practice</b>':TABS.map(([k,l])=>'<button data-tab="'+k+'" class="'+(k===S.tab?"on":"")+'">'+l+'</button>').join("");
   $("#talk").innerHTML=order().map(t=>'<option value="'+t.id+'"'+(t.id===S.talk?" selected":"")+'>'+esc(t.name)+'</option>').join("");$("#voice").value=vo;
-  $(".talks").style.visibility=S.tab==="plan"||S.tab==="talks"||!T()?"hidden":"visible";
+  $(".talks").style.display=T()?"":"none";$(".talks").style.visibility=S.tab==="plan"||S.tab==="talks"||!T()?"hidden":"visible";
+  const on=$("#tabs .on");if(on){const r=$("#tabs");r.scrollLeft=on.offsetLeft-r.offsetLeft-(r.clientWidth-on.offsetWidth)/2}
   ({plan,say,slide,qa,map,run,talks})[S.tab]();if(T()){mem.set("last",S.talk);history.replaceState(null,"","#"+S.tab+"-"+S.talk)}else history.replaceState(null,"",location.pathname)}
 
 document.addEventListener("click",async e=>{const q=e.target.closest("main .sent");if(q&&S.tab==="slide"){const n=+q.dataset.sent;playList([sents(T().slides[S.slide].en)[n]],"s",{mark:true,from:n});return}
