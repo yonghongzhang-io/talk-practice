@@ -169,19 +169,20 @@ export async function chooseWords(slides, phonemes) {
 }
 
 /* ------------------------------------------------------------------ scripts */
+const HEADING = "\u0003";                                      // put before the headings of a PDF script: they help to find the slide, and are not spoken
 function english(p) {
-  if (!CJK.test(p.replace("[点]", ""))) return p;
+  if (!/[　-〿㐀-鿿＀-￯]/.test(p.replace("[点]", ""))) return p;
   return p.replace(/\[点\]/g, "[click]").split(/[　-〿㐀-鿿＀-￯]+/).filter(r => (r.match(/[A-Za-z]{2,}/g) || []).length >= 6 && /[.?!]/.test(r)).join(" ");
 }
 export function cleanScript(t) {
   t = t.replace(/\*\*(?:EN|English)\.?\*\*|^EN[.:]\s*/gm, "").replace(/\[(?!点\]|click\])[^\]\n]*\]/g, "");
-  return t.split(/\n+/).map(p => norm(english(p).replace(/\[点\]|\[click\]|\(click\)/gi, "[click]").replace(/[*_#>`]+|^\s*[-•–]\s+/g, "")))
-    .filter(p => p && !/^[-–—= ]*$/.test(p) && !/^(?:\[click\]\s*)+$/.test(p)).join("\n");
+  return t.split(/\n+/).map(p => norm(english(p).replace(/\[点\]|\[click\]|\(click\)/gi, "[click]").replace(/(?<![*\w])\*([^*\s](?:[^*\n]*[^*\s])?)\*(?![*\w])/g, "{$1}").replace(/[*_#>`]+|^\s*[-•–]\s+/g, "")))
+    .filter(p => p && p[0] !== HEADING && !/^[-–—= ]*$/.test(p) && !/^(?:\[click\]\s*)+$/.test(p)).join("\n");
 }
-const questionsIn = t => [...t.matchAll(/^\W*Q\d*[.:)]\**\s*(.+?)\n\W*A\d*[.:)]\**\s*([^]+?)(?=\n\s*\n|\n\W*Q\d*[.:)]|$(?![^]))/gm)].map(m => [norm(m[1]), cleanScript(m[2]).replace(/\n/g, " "), ""]);
+const questionsIn = t => [...t.matchAll(/^\W*Q\d*[.:)]\**\s*(.+?)\n\W*A\d*[.:)]\**\s*([^]+?)(?=\n\s*\n|\n\W*Q\d*[.:)]|$(?![^]))/gm)].map(m => { const q = plain(m[1]), s = q.match(/\s*[·(]\s*slide (\d+)\)?$/i); return [s ? q.slice(0, s.index) : q, plain(cleanScript(m[2])), s ? s[1] : ""]; });
 function sections(t, heads) {
   const out = {};
-  heads.forEach((a, i) => { const b = heads[i + 1], s = cleanScript(t.slice(a[1], b ? b[2] : t.length).split(/^#+\s/m)[0]); if (s && !(a[0] in out)) out[a[0]] = s; });
+  heads.forEach((a, i) => { const b = heads[i + 1], s = cleanScript(t.slice(a[1], b ? b[2] : t.length).split(/^#+\s|\f\n\u0003/m)[0]); if (s && !(a[0] in out)) out[a[0]] = s; });
   return out;
 }
 const content = x => new Set((x.match(/[A-Za-z]{3,}/g) || []).map(w => w.toLowerCase()).filter(w => !FUNCTION.has(w)).map(w => w.replace(/s+$/, "")));
@@ -216,7 +217,7 @@ export function matchScript(t, rows) {
   }
   out = sections(t, heads);
   if (size(out) >= Math.max(2, .4 * rows.length)) return [out, "slide titles"];
-  heads = [...t.matchAll(/^[ \t#*]*(\d{1,2})[ \t]*[.)、:：][ \t]*(\S.*)$/gm)].map(m => [+m[1], m[0].length < 90 ? m.index + m[0].length : m.index + m[0].length - m[2].length, m.index]);
+  heads = [...t.matchAll(/^[ \t#*\u0003]*(\d{1,2})[ \t]*[.)、:：][ \t]*(\S.*)$/gm)].map(m => [+m[1], m[0].length < 90 ? m.index + m[0].length : m.index + m[0].length - m[2].length, m.index]);
   if (heads.length >= 3 && heads.every((h, i) => h[0] === i + 1) && heads.length <= Math.max(...ns)) { out = sections(t, heads); if (size(out) >= .6 * heads.length) return [out, "numbered paragraphs"]; }
   const shown = rows.filter(r => !r.hidden), every = shown.map(r => r.i), main = parts(shown).filter(x => !x[1]).map(x => x[0].i);
   for (const [rx, how] of [[/^[ \t]*(?:-{3,}|={3,}|\*{3,}|\f)[ \t]*$/m, "the order of the parts"], [/\n[ \t]*\n\s*/, "the order of the paragraphs"]]) {
@@ -276,13 +277,84 @@ async function openPdf(file) {
   if (!pdfjs) { pdfjs = await import("./vendor/pdf.min.mjs"); pdfjs.GlobalWorkerOptions.workerSrc = new URL("./vendor/pdf.worker.min.mjs", import.meta.url).href; }
   return pdfjs.getDocument({data: new Uint8Array(await file.arrayBuffer()), isEvalSupported: false}).promise;
 }
+/** The lines of a PDF page: pieces at the same height belong together. */
+function pageLines(items, bold = () => false) {
+  const out = []; let L = null;
+  for (const x of items) {
+    if (!x.str) continue;
+    const [left, y] = [x.transform[4], x.transform[5]], h = x.height;
+    if (!L || Math.abs(y - L.y) > .5 * Math.max(h, L.h, 4)) { if (!x.str.trim()) continue; L = {y, h, right: left, runs: []}; out.push(L); }
+    const last = L.runs[L.runs.length - 1], gap = last && x.str.trim() && !/\s$/.test(last.s) && left - L.right > .2 * h;
+    L.runs.push({s: (gap ? " " : "") + x.str, h, b: bold(x)}); L.h = Math.max(L.h, h); L.right = Math.max(L.right, left + x.width);
+  }
+  for (const L of out) {
+    const sizes = {}; for (const r of L.runs) if (r.h) { const k = Math.round(r.h * 10) / 10; sizes[k] = (sizes[k] || 0) + r.s.trim().length; }
+    L.size = +Object.keys(sizes).sort((a, b) => sizes[b] - sizes[a])[0] || L.h; L.text = norm(L.runs.map(r => r.s).join(""));
+  }
+  return out;
+}
+/** The title of a PDF slide: the line at the top, or the largest letters. SMALL CAPITALS are written as Small Capitals. */
+function titleOf(lines, height, cover) {
+  const big = Math.max(0, ...lines.map(l => l.h)), sorted = [...lines].sort((a, b) => b.y - a.y), got = [];
+  const first = (!cover && sorted.find(l => l.y > .8 * height && l.h >= .6 * big && /[A-Za-z]{3}/.test(l.text))) || sorted.find(l => l.h > big - .6); if (!first) return "";
+  for (const l of sorted) if (l === first || (got.length && Math.abs(l.h - first.h) < .6 && got[got.length - 1].y - l.y < 1.6 * first.h && got[got.length - 1].y > l.y)) got.push(l);
+  return norm(got.map(l => { let s = ""; for (const r of l.runs) s += r.h && r.h < .95 * l.h && /[A-ZÀ-Þ]$/.test(s) && r.s === r.s.toUpperCase() ? r.s.toLowerCase() : r.s; return s; }).join(" "));
+}
+const pdfItems = async page => (await page.getTextContent()).items.filter(x => "str" in x);
 async function pdfRows(doc) {
   const rows = [];
   for (let i = 1; i <= doc.numPages; i++) {
-    const items = (await (await doc.getPage(i)).getTextContent()).items.filter(x => "str" in x), big = Math.max(0, ...items.filter(x => x.str.trim()).map(x => x.height));
-    rows.push({i, title: norm(items.filter(x => x.height > big - .6).map(x => x.str).join(" ")).slice(0, 80) || "Slide " + i, text: items.map(x => x.str + (x.hasEOL ? "\n" : "")).join(""), notes: "", clicks: 0, hidden: false});
+    const page = await doc.getPage(i), items = await pdfItems(page);
+    rows.push({i, title: titleOf(pageLines(items), page.getViewport({scale: 1}).height, i === 1).slice(0, 80) || "Slide " + i, text: items.map(x => x.str + (x.hasEOL ? "\n" : "")).join(""), notes: "", clicks: 0, hidden: false});
   }
   return rows;
+}
+/** The text of a script in PDF: wrapped lines joined again, without headings, small print and what is repeated on every page. Bold words are the stressed ones. */
+async function pdfScript(doc) {
+  const pages = [], SLIDE = /^[\s\[(【]*(?:Slide|Folie|Diapositiva|幻灯片|第)\s*\d+/i, seen = {}, key = l => l.text.replace(/\d+/g, "#") + Math.round(l.y / 4);
+  for (let i = 1; i <= doc.numPages; i++) {
+    const page = await doc.getPage(i), items = await pdfItems(page); await page.getOperatorList();
+    const bold = x => { try { return /bold|black|heavy|semibold|demi/i.test(page.commonObjs.get(x.fontName).name); } catch (e) { return false; } };
+    const lines = pageLines(items, bold); pages.push(lines); for (const k of new Set(lines.map(key))) seen[k] = (seen[k] || 0) + 1; page.cleanup();
+  }
+  const words = s => (s.match(/[A-Za-z]{2,}/g) || []).length, many = Math.max(3, .6 * pages.length);
+  const mode = ls => { const n = {}; for (const l of ls) if (words(l.text) >= 4 && !CJK.test(l.text)) n[l.size] = (n[l.size] || 0) + l.text.length; return +Object.keys(n).sort((a, b) => n[b] - n[a])[0] || 0; };
+  const usual = mode(pages.flat()), out = []; let spoken = 0, marked = 0;
+  for (const all of pages) {
+    const body = mode(all) || usual, lines = all.filter(l => seen[key(l)] < many || SLIDE.test(l.text)), kept = [];
+    for (const l of lines) {
+      const real = l.runs.filter(r => r.s.trim() && !(r.h < .85 * l.size && /^\s*(?:click|点)\s*$/i.test(r.s))), chinese = (l.text.match(/[㐀-鿿]/g) || []).length, allBold = real.length && real.every(r => r.b);
+      const prior = kept.filter(Boolean).pop(), label = l.runs.find(r => r.s.trim());
+      if (SLIDE.test(l.text)) kept.push({t: l.text, head: true});
+      else if (l.size > 1.12 * body) kept.push({t: HEADING + l.text, head: true});
+      else if (label.b && !allBold && /^(?:cues?|key ?words?|say|pronunciation|notes?)[.:]?$/i.test(label.s.trim())) kept.push(null);
+      else if (chinese && (chinese > .25 * l.text.length || words(l.text) < 6)) kept.push(null);
+      else if (allBold && (Math.abs(l.size - body) > .04 * body || (prior && prior.head))) kept.push({t: HEADING + l.text, head: true});
+      else if (l.size < .86 * body) kept.push(null);
+      else {
+        let s = "", run = "", on = false; const close = () => { const m = run.match(/^(\s*)([^]*?)([.,;:!?]*\s*)$/); s += on && m[2] ? m[1] + "{" + m[2] + "}" + m[3] : run; run = ""; };
+        for (const r of l.runs) {
+          if (!real.includes(r) && r.s.trim()) { close(); on = false; s += " [click] "; continue; }
+          const b = r.b && !allBold; if (b !== on) { if (!r.s.trim()) { run += r.s; continue; } close(); on = b; } run += r.s;
+        }
+        close(); kept.push({t: norm(s), l});
+      }
+    }
+    const texts = kept.filter(k => k && k.l), right = Math.max(0, ...texts.map(k => k.l.right));
+    let tight = Infinity; kept.forEach((k, i) => { const p = kept[i - 1]; if (k && k.l && p && p.l && p.l.y > k.l.y) tight = Math.min(tight, p.l.y - k.l.y); });
+    let before = null, first = true;
+    for (const k of kept) {
+      const end = out[out.length - 2] || "";
+      if (k && k.l && before && before.l && before.l.y - k.l.y <= 1.2 * tight && !k.t.startsWith("[click]") && (before.l.right > .8 * right || (/^\{?[a-z(]/.test(k.t) && !/[.?!:]\}?$/.test(before.t)))) out[out.length - 1] += (/[a-z]-$/.test(out[out.length - 1]) ? "" : " ") + k.t;
+      else if (k && k.l && first && out.length > 1 && end && end[0] !== HEADING && !SLIDE.test(end) && !/[.?!:”"]\}?$/.test(end) && /^\{?[a-z]/.test(k.t)) { out.pop(); out[out.length - 1] += " " + k.t; }
+      else if (k) out.push(k.t);
+      if (k) first = false; before = k;
+    }
+    for (const k of texts) { spoken += k.t.length; marked += (k.t.match(/\{[^}]*\}/g) || []).join("").length; }
+    out.push("\f");
+  }
+  let t = out.join("\n").replace(/\} \{/g, " "); if (marked > .4 * spoken) t = t.replace(/[{}]/g, "");
+  return t;
 }
 async function pdfPictures(doc, tell) {
   const out = [];
@@ -295,12 +367,12 @@ async function pdfPictures(doc, tell) {
   return out;
 }
 async function textOf(file, doc) {
-  if (doc) return (await pdfRows(doc)).map(r => r.text).join("\n\n");
+  if (doc) return pdfScript(doc);
   if (ext(file) === ".docx") {
     const x = await (await unzip(file)).file("word/document.xml").async("string");
-    return tag(xml(x), "p").filter(p => p.namespaceURI.includes("wordprocessingml")).map(p => tag(p, "*").map(e => e.localName === "t" ? e.textContent : e.localName === "br" || e.localName === "tab" ? " " : "").join("")).join("\n");
+    return tag(xml(x.replace(/[{}]/g, "")), "p").filter(p => p.namespaceURI.includes("wordprocessingml")).map(p => tag(p, "*").map(e => e.localName === "t" ? e.textContent : e.localName === "br" || e.localName === "tab" ? " " : "").join("")).join("\n");
   }
-  return file.text();
+  return (await file.text()).replace(/[{}]/g, "");
 }
 const MONTHS = {}; "jan january enero januar|feb february febrero februar|mar march marzo märz|apr april abril|may mayo mai|jun june junio juni|jul july julio juli|aug august agosto|sep sept september septiembre|oct october octubre oktober|nov november noviembre|dec december diciembre dezember".split("|").forEach((ms, i) => ms.split(" ").forEach(m => { MONTHS[m] = i + 1; }));
 const MON = Object.keys(MONTHS).sort((a, b) => b.length - a.length).join("|");
@@ -385,9 +457,9 @@ export async function build(found, {name, date, limit, update, taken}, phonemes,
   }
   tell("Marking the script");
   const slides = found.marks.map(([r, skip]) => {
-    const en = autoStress(r.en), o = was.find(x => plain(en) && plain(x.en) === plain(en)) || was.find(x => x.n === r.i && (was.length === found.marks.length || !en));
-    const s = {n: r.i, title: r.title, msg: r.title, keys: keywords(en), en, clicks: r.clicks, sec: seconds(en), skip, body: r.text.split("\n").map(norm).filter(x => x && x !== r.title).slice(0, 7)};
-    if (o) { s.title = o.title; s.msg = o.msg; s.skip = o.skip; if (!en || plain(o.en) === plain(en)) { s.keys = o.keys; s.en = o.en; s.sec = o.sec; } if (!found.deck) s.clicks = o.clicks; }
+    const en = /\{[^{}]+\}/.test(r.en) ? r.en : autoStress(r.en), o = was.find(x => plain(en) && plain(x.en) === plain(en)) || was.find(x => x.n === r.i && (was.length === found.marks.length || !en));
+    const s = {n: r.i, title: r.title, msg: r.title, keys: keywords(en), en, clicks: r.clicks || (found.deck ? 0 : en.split("[click]").length - 1), sec: seconds(en), skip, body: r.text.split("\n").map(norm).filter(x => x && x !== r.title).slice(0, 7)};
+    if (o) { if (o.msg !== o.title) s.msg = o.msg; s.skip = o.skip; if (!en || plain(o.en) === plain(en)) { s.keys = o.keys; s.en = o.en; s.sec = o.sec; } if (!found.deck && !s.clicks) s.clicks = o.clicks; }
     return s;
   });
   const on = slides.filter(s => !s.skip), sources = [found.deck, found.pdf && found.pdf.file, found.script].filter(Boolean).map(f => f.name); let words = old ? old.words : [];
