@@ -1,5 +1,5 @@
 /* The page itself. Talks, pictures and recordings of the voice are kept in this browser (IndexedDB) and nowhere else. */
-import {SPLIT, plain, sentences as sents, seconds, fromStars, keywords, numbers, makeItem, spellOut, look as inspect, build, planFor, live, ACCEPT, RESCUE, EXAMPLE, CONTROL, GROUPS, autoStress, chooseWords} from "./engine.js";
+import {SPLIT, plain, sentences as sents, seconds, fromStars, keywords, numbers, makeItem, spellOut, look as inspect, build, planFor, live, ACCEPT, RESCUE, EXAMPLE, CONTROL, GROUPS, autoStress, chooseWords} from "./engine.js?v=bde2e34b";
 const D={talks:{},rescue:RESCUE},$=s=>document.querySelector(s),main=$("#main");
 const TABS=[["plan","Plan"],["say","Pronunciation"],["slide","Slides"],["qa","Questions"],["map","Big picture"],["run","Full run"],["talks","Talks"]];
 const mem={get(k,d){try{const v=localStorage.getItem("tp_"+k);return v===null?d:JSON.parse(v)}catch(e){return d}},set(k,v){try{localStorage.setItem("tp_"+k,JSON.stringify(v))}catch(e){}}};
@@ -50,7 +50,7 @@ function marked(en){let k=0;
 /* ---- model voice: the browser's own, or a natural one that is downloaded once (voice.js) */
 let vo=mem.get("voice","browser"),playNo=0;const player=new Audio(),wait=ms=>new Promise(r=>setTimeout(r,ms));
 let worker=null,callNo=0;const calls={};
-function call(msg){if(!worker){worker=new Worker(new URL("./voice.js",import.meta.url),{type:"module"});
+function call(msg){if(!worker){worker=new Worker(new URL("./voice.js?v=88e3d83d",import.meta.url),{type:"module"});
     worker.onmessage=e=>{const{id,value,error,progress}=e.data;if(progress!==undefined){tell(progress<100?"Downloading the natural voice, once: "+progress+"%":"Preparing the voice…");return}const c=calls[id];delete calls[id];if(c)error?c[1](new Error(error)):c[0](value)};
     worker.onerror=()=>{Object.values(calls).forEach(c=>c[1](new Error("The voice could not start.")));Object.keys(calls).forEach(k=>delete calls[k]);worker=null}}
   return new Promise((res,rej)=>{const id=++callNo;calls[id]=[res,rej];worker.postMessage(Object.assign({id},msg))})}
@@ -304,4 +304,4 @@ document.addEventListener("fullscreenchange",()=>{if(ST&&!document.fullscreenEle
 function fromHash(){const h=location.hash.slice(1).split("-");if(h[0]==="home"||TABS.some(t=>t[0]===h[0]))S.tab=h[0];if(D.talks[h[1]])S.talk=h[1]}
 window.addEventListener("hashchange",()=>{fromHash();render()});
 (async()=>{try{await load()}catch(e){main.innerHTML='<div class="card">This browser does not allow the page to store anything, so it cannot keep your talks. Please leave private browsing, or allow storage for this site.</div>';return}
-  const up=order().filter(t=>t.date>=iso),last=mem.get("last",null);S.talk=D.talks[last]?last:(up[0]||order().slice(-1)[0]||{}).id;if(T())S.tab=T().plan.length?"plan":"slide";fromHash();await Promise.race([srCheck(),wait(1500)]);render()})();
+  const up=order().filter(t=>t.date>=iso),last=mem.get("last",null);S.talk=D.talks[last]?last:(up[0]||order().slice(-1)[0]||{}).id;if(T())S.tab="home";fromHash();await Promise.race([srCheck(),wait(1500)]);render()})();
