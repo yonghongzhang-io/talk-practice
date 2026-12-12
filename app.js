@@ -47,8 +47,8 @@ function marked(en){let k=0;
     .replace(/\[click\]/g,'<span class="click">click</span>')+"</span>").join(" ")+"</p>").join("");
 }
 
-/* ---- model voice: the browser's own, or a natural one that is downloaded once (voice.js) */
-let vo=mem.get("voice","browser"),playNo=0;const player=new Audio(),wait=ms=>new Promise(r=>setTimeout(r,ms));
+/* ---- model voice: a natural one that is downloaded once (voice.js), by default on computers; or the browser's own */
+let vo=mem.get("voice",phone?"browser":"us"),playNo=0;const player=new Audio(),wait=ms=>new Promise(r=>setTimeout(r,ms));
 let worker=null,callNo=0;const calls={};
 function call(msg){if(!worker){worker=new Worker(new URL("./voice.js?v=88e3d83d",import.meta.url),{type:"module"});
     worker.onmessage=e=>{const{id,value,error,progress}=e.data;if(progress!==undefined){tell(progress<100?"Downloading the natural voice, once: "+progress+"%":"Preparing the voice…");return}const c=calls[id];delete calls[id];if(c)error?c[1](new Error(error)):c[0](value)};
@@ -68,10 +68,13 @@ function robot(x,kind){return new Promise(r=>{const all=window.speechSynthesis?s
   const u=new SpeechSynthesisUtterance(x);u.voice=v;u.lang=v.lang;u.rate=kind==="slow"?.7:.9;u.onend=u.onerror=()=>r();speechSynthesis.speak(u)})}
 /* with the natural voice on, the sentences of a slide are made ready one by one */
 let ready=0;function prepare(list){const me=++ready;if(vo!=="browser"&&mem.get("voiceok",false))(async()=>{for(const x of list){if(me!==ready||vo==="browser")return;try{await clip(x,"s")}catch(e){return}}})()}
-async function chooseVoice(v){if(v!=="browser"&&!mem.get("voiceok",false)){let mb=90;try{mb=await call({kind:"size"})}catch(e){}
-    if(!confirm("The natural voice is downloaded once, about "+mb+" MB, and then works on this device. Your text is not sent anywhere."+(phone?" On a phone it is slow.":"")+" Download it?")){render();return}mem.set("voiceok",true)}
+async function askNatural(){let mb=90;try{mb=await call({kind:"size"})}catch(e){}
+  if(!confirm("The natural voice is downloaded once, about "+mb+" MB, and then works on this device. Your text is not sent anywhere."+(phone?" On a phone it is slow.":"")+" Download it?"))return false;mem.set("voiceok",true);return true}
+async function chooseVoice(v){if(v!=="browser"&&!mem.get("voiceok",false)&&!await askNatural()){render();return}
   vo=v;mem.set("voice",vo);hush();render()}
-async function playList(list,kind,opt){opt=opt||{};hush();const me=playNo,natural=vo!=="browser";if(natural)wake();
+async function playList(list,kind,opt){opt=opt||{};hush();const me=playNo;if(vo!=="browser")wake();
+  if(vo!=="browser"&&!mem.get("voiceok",false)&&!await askNatural()){vo="browser";mem.set("voice",vo);$("#voice").value=vo}
+  if(me!==playNo)return;const natural=vo!=="browser";
   for(let i=0;i<list.length;i++){if(me!==playNo)return;const n=(opt.from||0)+i;document.querySelectorAll(".sent.now").forEach(x=>x.classList.remove("now"));
     if(opt.mark){const el=document.querySelector('.sent[data-sent="'+n+'"]');if(el){el.classList.add("now");el.scrollIntoView({block:"nearest",behavior:"smooth"})}}
     const note=$("#shadow");if(opt.shadow&&note)note.textContent="Listen…";const t0=Date.now();

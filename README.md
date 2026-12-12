@@ -19,7 +19,7 @@ The script must be in English. It works on a computer or a phone; Chrome on a co
 
 There is no server. Slides, scripts and recordings are read and kept in your own browser and are not uploaded. Deleting a talk, or clearing the browser's data for this site, removes them.
 
-Two things are downloaded when they are needed: a pronunciation dictionary and, if you choose it, a natural voice (90 to 330 MB, once). "Real people" opens YouGlish with the one word you clicked.
+Two things are downloaded when they are needed: a pronunciation dictionary and the natural voice (90 to 330 MB, once; the page asks first). The natural voice is the default on computers; on phones, where it is slow, the browser's own voice is. "Real people" opens YouGlish with the one word you clicked.
 
 ## Run it yourself
 
